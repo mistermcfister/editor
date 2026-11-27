@@ -1,5 +1,5 @@
 // Offline cache. Everything is cached on first use; nothing is ever sent anywhere.
-const V = 'clipwright-v1';
+const V = 'clipwright-v2';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', 'index.html', 'style.css', 'js/app.js', 'js/model.js', 'js/gl.js', 'js/media.js', 'js/cutout.js', 'js/exporter.js', 'vendor/mediabunny/mediabunny.min.mjs', 'manifest.json']).catch(() => {}))); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {

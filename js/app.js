@@ -104,19 +104,37 @@ async function renderNow() {
 const requestRender = () => { if (!playing) renderNow(); };
 
 // ---------------------------------------------------------------- playback
-let wall0 = 0, t0 = 0, activeClip = null, activeVid = null;
-function unlockVideos() { for (const s of sources.values()) { const p = s.video.play(); if (p) p.then(() => s.video.pause()).catch(() => {}); } }
+let wall0 = 0, t0 = 0, activeClip = null, activeVid = null, newFrame = true;
+const unlocked = new Set();
+// Point the right <video> at the right moment. Called inside the Play tap (iOS needs that) and every frame.
+function syncVideo(f) {
+  const s = sources.get(f.clip.srcId); if (!s) return;
+  const v = s.video, ts = localToSrc(f.clip, f.local), rate = clamp(speedAt(f.clip, f.local), 0.1, 8);
+  if (activeVid !== v) {
+    if (activeVid) activeVid.pause();
+    activeVid = v; v.currentTime = ts;
+    if (v.requestVideoFrameCallback && !v._rvfc) { v._rvfc = true; const cb = () => { newFrame = true; v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
+  } else if (activeClip !== f.clip.id && Math.abs(v.currentTime - ts) > 0.25) v.currentTime = ts;
+  if (activeClip !== f.clip.id) { activeClip = f.clip.id; v.volume = clamp(f.clip.vol, 0, 1); v.muted = f.clip.vol <= 0; }
+  if (Math.abs(v.currentTime - ts) > 0.4) v.currentTime = ts;
+  if (Math.abs(v.playbackRate - rate) > 0.02) v.playbackRate = rate;
+  if (v.paused) { const p = v.play(); if (p) p.catch(() => {}); }
+}
 function play() {
   if (!P.clips.length) return;
   if (t >= total() - 0.05) t = 0;
-  unlockVideos();
-  playing = true; wall0 = performance.now(); t0 = t; activeClip = null; activeVid = null;
+  playing = true; wall0 = performance.now(); t0 = t; activeClip = null; activeVid = null; newFrame = true;
+  const f = findAt(P, t);
+  if (f) { syncVideo(f); unlocked.add(f.clip.srcId); }
+  // let Safari allow later clips from other files to start by themselves
+  for (const s of sources.values()) if (!unlocked.has(s.id)) { unlocked.add(s.id); const v = s.video; if (v !== activeVid) { v.muted = true; const p = v.play(); if (p) p.then(() => { v.pause(); }).catch(() => {}); } }
   $('#btnPlay').textContent = 'Pause';
   requestAnimationFrame(tick);
 }
 function stop() {
   playing = false; $('#btnPlay').textContent = 'Play';
   for (const s of sources.values()) s.video.pause();
+  activeVid = null; activeClip = null;
   renderNow();
 }
 function tick() {
@@ -125,20 +143,11 @@ function tick() {
   if (t >= total()) { t = total(); stop(); updateTime(); setScroll(); return; }
   const f = findAt(P, t);
   if (f) {
-    const s = sources.get(f.clip.srcId), v = s.video, ts = localToSrc(f.clip, f.local);
-    const rate = clamp(speedAt(f.clip, f.local), 0.1, 8);
-    if (activeClip !== f.clip.id || activeVid !== v) {
-      if (activeVid && activeVid !== v) activeVid.pause();
-      activeClip = f.clip.id; activeVid = v;
-      v.currentTime = ts; v.volume = clamp(f.clip.vol, 0, 1); v.muted = f.clip.vol <= 0; v.playbackRate = rate;
-      v.play().catch(() => {});
-    } else {
-      if (Math.abs(v.currentTime - ts) > 0.3) v.currentTime = ts;
-      if (Math.abs(v.playbackRate - rate) > 0.02) v.playbackRate = rate;
-      if (v.paused) v.play().catch(() => {});
-    }
+    syncVideo(f);
+    const c = f.clip;
+    const animated = anyKf(c.tf) || P.texts.some(x => t >= x.start && t < x.start + x.dur);
+    if (newFrame || animated || !activeVid.requestVideoFrameCallback) { newFrame = false; composeFrame(R, P, t, prov); }
   }
-  composeFrame(R, P, t, prov);
   updateTime(); setScroll(); if (panelRefresh) panelRefresh();
   requestAnimationFrame(tick);
 }
@@ -149,9 +158,11 @@ const tlEl = $('#tl'), inner = $('#tlInner'), trackMain = $('#trackMain'), track
 const clipEls = new Map(), textEls = new Map();
 const padL = () => tlEl.clientWidth / 2;
 function updateTime() { $('#timeLbl').textContent = fmtTime(t) + ' / ' + fmtTime(total()); }
-function setScroll() { const x = t * pps; if (Math.abs(tlEl.scrollLeft - x) > 0.5) tlEl.scrollLeft = x; }
-tlEl.addEventListener('pointerdown', () => { if (playing) stop(); });
+let progX = -1;
+function setScroll() { const x = t * pps; if (Math.abs(tlEl.scrollLeft - x) > 0.5) { progX = x; tlEl.scrollLeft = x; } }
+tlEl.addEventListener('pointerdown', () => { progX = -1; if (playing) stop(); });
 tlEl.addEventListener('scroll', () => {
+  if (playing || Math.abs(tlEl.scrollLeft - progX) < 2) return;
   const nt = clamp(tlEl.scrollLeft / pps, 0, total());
   if (Math.abs(nt - t) < 0.4 / pps) return;
   if (playing) stop();
