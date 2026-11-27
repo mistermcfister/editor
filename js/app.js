@@ -53,7 +53,7 @@ const selText = () => (sel && sel.type === 'text' ? P.texts.find(c => c.id === s
 
 // ---------------------------------------------------------------- renderer + preview
 let R = null;
-try { R = new Renderer($('#preview')); } catch (e) { document.body.prepend(el('p', { style: 'padding:20px' }, 'Your browser could not start WebGL2: ' + e.message)); }
+try { R = new Renderer($('#preview'), { preserve: location.search.includes('preserve') }); } catch (e) { document.body.prepend(el('p', { style: 'padding:20px' }, 'Your browser could not start WebGL2: ' + e.message)); }
 
 function fitPreview() {
   const stage = $('#stage'), box = $('#previewBox');
@@ -75,8 +75,10 @@ window.addEventListener('resize', () => { fitPreview(); positionTimeline(); setS
 const prov = (clip) => {
   const s = sources.get(clip.srcId);
   if (!s || s.video.readyState < 2) return null;
-  return { img: s.video, w: s.w, h: s.h };
+  provHit = true;
+  return { img: s.video, w: s.w, h: s.h, reuse: reuseTex };
 };
+let provHit = false, reuseTex = false;   // true = same video frame as last time, skip the costly upload
 function seekTo(v, ts) {
   ts = clamp(ts, 0, Math.max(0, v.duration - 0.001));
   return new Promise(res => {
@@ -113,7 +115,7 @@ function syncVideo(f) {
   const v = s.video, ts = localToSrc(f.clip, f.local), rate = clamp(speedAt(f.clip, f.local), 0.1, 8);
   if (activeVid !== v) {
     if (activeVid) activeVid.pause();
-    activeVid = v; v.currentTime = ts;
+    activeVid = v; v.currentTime = ts; newFrame = true;
     if (v.requestVideoFrameCallback && !v._rvfc) { v._rvfc = true; const cb = () => { newFrame = true; v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
   } else if (activeClip !== f.clip.id && Math.abs(v.currentTime - ts) > 0.25) v.currentTime = ts;
   if (activeClip !== f.clip.id) { activeClip = f.clip.id; v.volume = clamp(f.clip.vol, 0, 1); v.muted = f.clip.vol <= 0; }
@@ -153,8 +155,11 @@ function tick() {
   }
   if (f) {
     syncVideo(f);
-    const animated = anyKf(f.clip.tf) || P.texts.some(x => t >= x.start && t < x.start + x.dur);
-    if (newFrame || animated || !activeVid || !activeVid.requestVideoFrameCallback) { newFrame = false; composeFrame(R, P, t, prov); }
+    reuseTex = !newFrame && !!activeVid && !!activeVid.requestVideoFrameCallback;
+    newFrame = false; provHit = false;
+    composeFrame(R, P, t, prov);
+    if (!provHit) newFrame = true;      // video not ready yet: upload as soon as it is
+    reuseTex = false;
   }
   inner.style.transform = `translate3d(${-(t - playT0) * pps}px,0,0)`;   // compositor-only, no layout
   if (now - lastUi > 100) { lastUi = now; updateTime(); if (panelRefresh) panelRefresh(); }
