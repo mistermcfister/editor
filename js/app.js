@@ -1,5 +1,5 @@
 import {
-  uid, clamp, ASPECTS, PROPS, PROP_INFO, cuts, newProject, newClip, newText, clone, tfAt, setProp, hasKfAt,
+  srcToLocal, uid, clamp, ASPECTS, PROPS, PROP_INFO, cuts, newProject, newClip, newText, clone, tfAt, setProp, hasKfAt,
   toggleKf, addAllKf, clearKf, anyKf, speedAtU, clipDur, localToSrc, speedAt, isConstSpeed, layout, findAt,
   splitClip, fmtTime, defaultFilter,
 } from './model.js';
@@ -64,7 +64,8 @@ function fitPreview() {
   w = Math.max(40, Math.floor(w)); h = Math.max(40, Math.floor(h));
   box.style.width = w + 'px'; box.style.height = h + 'px';
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+  let cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+  const k = Math.min(1, 1000 / Math.max(cw, ch)); cw = Math.round(cw * k); ch = Math.round(ch * k);
   if (R && (R.W !== cw || R.H !== ch)) { R.resize(cw, ch); }
   $('#btnAspect').textContent = P.aspect;
   requestRender();
@@ -104,9 +105,9 @@ async function renderNow() {
 const requestRender = () => { if (!playing) renderNow(); };
 
 // ---------------------------------------------------------------- playback
-let wall0 = 0, t0 = 0, activeClip = null, activeVid = null, newFrame = true;
+// The <video> element is the master clock while playing, so picture and sound never fight each other.
+let activeClip = null, activeVid = null, newFrame = true, playT0 = 0, lastUi = 0;
 const unlocked = new Set();
-// Point the right <video> at the right moment. Called inside the Play tap (iOS needs that) and every frame.
 function syncVideo(f) {
   const s = sources.get(f.clip.srcId); if (!s) return;
   const v = s.video, ts = localToSrc(f.clip, f.local), rate = clamp(speedAt(f.clip, f.local), 0.1, 8);
@@ -116,17 +117,15 @@ function syncVideo(f) {
     if (v.requestVideoFrameCallback && !v._rvfc) { v._rvfc = true; const cb = () => { newFrame = true; v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
   } else if (activeClip !== f.clip.id && Math.abs(v.currentTime - ts) > 0.25) v.currentTime = ts;
   if (activeClip !== f.clip.id) { activeClip = f.clip.id; v.volume = clamp(f.clip.vol, 0, 1); v.muted = f.clip.vol <= 0; }
-  if (Math.abs(v.currentTime - ts) > 0.4) v.currentTime = ts;
   if (Math.abs(v.playbackRate - rate) > 0.02) v.playbackRate = rate;
   if (v.paused) { const p = v.play(); if (p) p.catch(() => {}); }
 }
 function play() {
   if (!P.clips.length) return;
   if (t >= total() - 0.05) t = 0;
-  playing = true; wall0 = performance.now(); t0 = t; activeClip = null; activeVid = null; newFrame = true;
+  playing = true; playT0 = t; activeClip = null; activeVid = null; newFrame = true;
   const f = findAt(P, t);
   if (f) { syncVideo(f); unlocked.add(f.clip.srcId); }
-  // let Safari allow later clips from other files to start by themselves
   for (const s of sources.values()) if (!unlocked.has(s.id)) { unlocked.add(s.id); const v = s.video; if (v !== activeVid) { v.muted = true; const p = v.play(); if (p) p.then(() => { v.pause(); }).catch(() => {}); } }
   $('#btnPlay').textContent = 'Pause';
   requestAnimationFrame(tick);
@@ -135,20 +134,30 @@ function stop() {
   playing = false; $('#btnPlay').textContent = 'Play';
   for (const s of sources.values()) s.video.pause();
   activeVid = null; activeClip = null;
-  renderNow();
+  inner.style.transform = '';
+  progX = t * pps; tlEl.scrollLeft = progX;
+  updateTime(); renderNow();
 }
 function tick() {
   if (!playing) return;
-  t = t0 + (performance.now() - wall0) / 1000;
-  if (t >= total()) { t = total(); stop(); updateTime(); setScroll(); return; }
-  const f = findAt(P, t);
+  const now = performance.now();
+  let f = findAt(P, t);
+  const v = activeVid;
+  if (f && v) {
+    const c = f.clip, dur = clipDur(c);
+    if (v.ended || (!v.seeking && v.currentTime >= c.out - 0.005)) {
+      t = f.start + dur + 0.001;                       // clip finished: move on
+      if (t >= total() - 0.002) { t = total(); stop(); return; }
+      f = findAt(P, t);
+    } else if (!v.paused && !v.seeking && v.readyState >= 3) t = f.start + clamp(srcToLocal(c, v.currentTime), 0, dur);
+  }
   if (f) {
     syncVideo(f);
-    const c = f.clip;
-    const animated = anyKf(c.tf) || P.texts.some(x => t >= x.start && t < x.start + x.dur);
-    if (newFrame || animated || !activeVid.requestVideoFrameCallback) { newFrame = false; composeFrame(R, P, t, prov); }
+    const animated = anyKf(f.clip.tf) || P.texts.some(x => t >= x.start && t < x.start + x.dur);
+    if (newFrame || animated || !activeVid || !activeVid.requestVideoFrameCallback) { newFrame = false; composeFrame(R, P, t, prov); }
   }
-  updateTime(); setScroll(); if (panelRefresh) panelRefresh();
+  inner.style.transform = `translate3d(${-(t - playT0) * pps}px,0,0)`;   // compositor-only, no layout
+  if (now - lastUi > 100) { lastUi = now; updateTime(); if (panelRefresh) panelRefresh(); }
   requestAnimationFrame(tick);
 }
 $('#btnPlay').onclick = () => (playing ? stop() : play());
