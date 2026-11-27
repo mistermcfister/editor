@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clipwright</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Clipwright">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0e1013">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <button id="btnImport" class="btn accent">Import</button>
+    <button id="btnMenu" class="btn">Menu</button>
+    <span class="sp"></span>
+    <button id="btnUndo" class="btn" aria-label="Undo">Undo</button>
+    <button id="btnRedo" class="btn" aria-label="Redo">Redo</button>
+    <button id="btnExport" class="btn primary">Export</button>
+  </header>
+  <main id="stage">
+    <div id="previewBox">
+      <canvas id="preview"></canvas>
+      <div id="overlay"></div>
+      <div id="empty">
+        <p><b>Start by importing a video</b></p>
+        <p class="dim">Tap “Import”, then choose clips from your Photos or Files. Nothing is uploaded; everything stays on this device.</p>
+      </div>
+    </div>
+  </main>
+  <div id="transport">
+    <button id="btnPlay" class="btn round" aria-label="Play">Play</button>
+    <span id="timeLbl">0:00.0 / 0:00.0</span>
+    <span class="sp"></span>
+    <button id="btnAspect" class="btn">16:9</button>
+    <button id="btnZoomOut" class="btn sq" aria-label="Zoom out">−</button>
+    <button id="btnZoomIn" class="btn sq" aria-label="Zoom in">+</button>
+  </div>
+  <section id="tlWrap">
+    <div id="playhead"></div>
+    <div id="tl">
+      <div id="tlInner">
+        <div id="ruler"></div>
+        <div id="trackMain" class="track"></div>
+        <div id="trackText" class="track"></div>
+      </div>
+    </div>
+  </section>
+  <section id="sheet" hidden></section>
+  <nav id="tools"></nav>
+</div>
+<input id="file" type="file" accept="video/*,.mov,.mp4,.m4v" multiple hidden>
+<div id="modal" hidden><div class="card" id="modalCard"></div></div>
+<div id="toast" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
